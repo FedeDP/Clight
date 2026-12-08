@@ -150,6 +150,13 @@ dim your screen after a timeout and manage screen DPMS.
 \fI$HOME/.config/clight.conf\fP
   Per user configuration file.
 
+.SH ENVIRONMENT
+.PP
+\fB\fCLOGS\_DIRECTORY\fR
+  Directory for \fIclight.log\fP, as set by systemd \fB\fCLogsDirectory=\fR. If it holds a colon\-separated list, the first entry is used.
+.br
+  When unset (or empty), the log goes to \fI$XDG\_RUNTIME\_DIR/clight/\fP, then \fI$XDG\_DATA\_HOME/clight/\fP, then \fI$HOME/.local/share/clight/\fP.
+
 .SH AUTHOR
 .PP
 Federico Di Pierro nierro92@gmail.com
