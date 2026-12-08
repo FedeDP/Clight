@@ -114,6 +114,9 @@ bool validate_curve(curve_upd *up) {
                 return false;
             }
         }
+        if (up->x_points && !is_valid_linear_curve(up->x_points, up->num_points)) {
+            return false;
+        }
         return true;
     }
     DEBUG("Failed to validate curve request.\n");

@@ -16,7 +16,7 @@ static int capture_frames_brightness(void);
 static void upower_callback(void);
 static void interface_autocalib_callback(bool new_val);
 static void reset_or_pause(int old_timeout, bool reset);
-static void interface_curve_callback(double *regr_points, int num_points, enum ac_states s);
+static void interface_curve_callback(double *regr_points, double *x_points, int num_points, enum ac_states s);
 static void interface_timeout_callback(timeout_upd *up);
 static void dimmed_callback(void);
 static void suspended_callback(void);
@@ -68,6 +68,8 @@ static const sd_bus_vtable conf_sens_vtable[] = {
     SD_BUS_WRITABLE_PROPERTY("BattCaptures", "i", NULL, NULL, offsetof(sensor_conf_t, num_captures[ON_BATTERY]), 0),
     SD_BUS_WRITABLE_PROPERTY("AcPoints", "ad", get_curve, set_curve, offsetof(sensor_conf_t, default_curve[ON_AC]), 0),
     SD_BUS_WRITABLE_PROPERTY("BattPoints", "ad", get_curve, set_curve, offsetof(sensor_conf_t, default_curve[ON_BATTERY]), 0),
+    SD_BUS_WRITABLE_PROPERTY("AcCurve", "a(dd)", get_curve_pairs, set_curve_pairs, offsetof(sensor_conf_t, default_curve[ON_AC]), 0),
+    SD_BUS_WRITABLE_PROPERTY("BattCurve", "a(dd)", get_curve_pairs, set_curve_pairs, offsetof(sensor_conf_t, default_curve[ON_BATTERY]), 0),
     SD_BUS_VTABLE_END
 };
 
@@ -306,7 +308,7 @@ static void receive(const msg_t *const msg, UNUSED const void* userdata) {
     case CURVE_REQ: {
         curve_upd *up = (curve_upd *)MSG_DATA();
         if (VALIDATE_REQ(up)) {
-            interface_curve_callback(up->regression_points, up->num_points, up->state);
+            interface_curve_callback(up->regression_points, up->x_points, up->num_points, up->state);
         }
         break;
     }
@@ -385,7 +387,7 @@ static void receive_paused(const msg_t *const msg, UNUSED const void* userdata) 
     case CURVE_REQ: {
         curve_upd *up = (curve_upd *)MSG_DATA();
         if (VALIDATE_REQ(up)) {
-            interface_curve_callback(up->regression_points, up->num_points, up->state);
+            interface_curve_callback(up->regression_points, up->x_points, up->num_points, up->state);
         }
         break;
     }
@@ -416,8 +418,8 @@ static void receive_paused(const msg_t *const msg, UNUSED const void* userdata) 
 
 static void init_curves(void) {
     /* Compute polynomial best-fit parameters */
-    interface_curve_callback(NULL, 0, ON_AC);
-    interface_curve_callback(NULL, 0, ON_BATTERY);
+    interface_curve_callback(NULL, NULL, 0, ON_AC);
+    interface_curve_callback(NULL, NULL, 0, ON_BATTERY);
     
     char tag[128] = {0};
     /* Compute polynomial best-fit parameters for specific monitor backlight adjustments */
@@ -622,13 +624,17 @@ static void interface_autocalib_callback(bool new_val) {
 }
 
 /* Callback on "AcCurvePoints" and "BattCurvePoints" bus exposed writable properties */
-static void interface_curve_callback(double *regr_points, int num_points, enum ac_states s) {
+static void interface_curve_callback(double *regr_points, double *x_points, int num_points, enum ac_states s) {
     // Only default curve can be changed through api 
     curve_t *c = &conf.sens_conf.default_curve[s];
     if (regr_points) {
         memcpy(c->points, 
            regr_points, num_points * sizeof(double));
         c->num_points = num_points;
+        c->model = x_points ? CURVE_LINEAR : CURVE_POLYNOMIAL;
+        if (x_points) {
+            memcpy(c->x_points, x_points, num_points * sizeof(double));
+        }
     }
     polynomialfit(NULL, c, s == ON_AC ? "AC screen backlight" : "BATT screen backlight");
 }

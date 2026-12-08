@@ -628,10 +628,77 @@ int set_curve(sd_bus *bus, const char *path, const char *interface, const char *
             msg->curve.state = ON_BATTERY;
         }
         msg->curve.regression_points = data;
+        msg->curve.x_points = NULL;
         *curve_msg = sd_bus_message_ref(value);
         M_PUB(msg);
     }
     return r;
+}
+
+/* "AcCurve"/"BattCurve" properties: curve as (x, y) pairs. Polynomial curves have their points evenly spaced over [0, 1] */
+int get_curve_pairs(sd_bus *bus, const char *path, const char *interface, const char *property,
+                     sd_bus_message *reply, void *userdata, sd_bus_error *error) {
+    
+    curve_t *c = (curve_t *)userdata;
+    int r = sd_bus_message_open_container(reply, SD_BUS_TYPE_ARRAY, "(dd)");
+    for (int i = 0; i < c->num_points && r >= 0; i++) {
+        double x = c->x_points[i];
+        if (c->model == CURVE_POLYNOMIAL) {
+            x = c->num_points > 1 ? (double)i / (c->num_points - 1) : 0.0;
+        }
+        r = sd_bus_message_append(reply, "(dd)", x, c->points[i]);
+    }
+    if (r < 0) {
+        return r;
+    }
+    return sd_bus_message_close_container(reply);
+}
+
+/* Setting a curve as (x, y) pairs makes it piecewise linear */
+int set_curve_pairs(sd_bus *bus, const char *path, const char *interface, const char *property,
+                     sd_bus_message *value, void *userdata, sd_bus_error *error) {
+    
+    /* Points data must outlive this call, as it is only referenced by the published message */
+    static double bl_points[SIZE_AC][2][MAX_SIZE_POINTS], kbd_points[SIZE_AC][2][MAX_SIZE_POINTS];
+    
+    message_t *msg = &kbd_curve_req;
+    curve_t *curve = conf.kbd_conf.curve;
+    double (*points)[2][MAX_SIZE_POINTS] = kbd_points;
+    if (userdata == &conf.sens_conf.default_curve[ON_AC] || userdata == &conf.sens_conf.default_curve[ON_BATTERY]) {
+        msg = &curve_req;
+        curve = conf.sens_conf.default_curve;
+        points = bl_points;
+    }
+    const enum ac_states st = userdata == &curve[ON_BATTERY] ? ON_BATTERY : ON_AC;
+    double *x = points[st][0], *y = points[st][1];
+    
+    int num_points = 0;
+    int r = sd_bus_message_enter_container(value, SD_BUS_TYPE_ARRAY, "(dd)");
+    while (r >= 0 && num_points <= MAX_SIZE_POINTS) {
+        double px, py;
+        r = sd_bus_message_read(value, "(dd)", &px, &py);
+        if (r <= 0) {
+            break;
+        }
+        if (num_points < MAX_SIZE_POINTS) {
+            x[num_points] = px;
+            y[num_points] = py;
+        }
+        num_points++;
+    }
+    if (r < 0 || num_points > MAX_SIZE_POINTS) {
+        WARN("Wrong parameters.\n");
+        sd_bus_error_set_const(error, SD_BUS_ERROR_FAILED, "Wrong parameters.");
+        return r < 0 ? r : -EINVAL;
+    }
+    sd_bus_message_exit_container(value);
+    
+    msg->curve.state = st;
+    msg->curve.num_points = num_points;
+    msg->curve.regression_points = y;
+    msg->curve.x_points = x;
+    M_PUB(msg);
+    return 0;
 }
 
 int get_location(sd_bus *bus, const char *path, const char *interface, const char *property,
