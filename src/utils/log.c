@@ -18,7 +18,13 @@ static FILE *log_file;
 void open_log(void) {
     char log_path[PATH_MAX + 1] = {0};
 
-    if (getenv("XDG_RUNTIME_DIR")) {
+    /* Set by systemd LogsDirectory=; may hold a colon-separated list, only first entry is used */
+    const char *logs_dir = getenv("LOGS_DIRECTORY");
+    const size_t logs_dir_len = logs_dir ? strcspn(logs_dir, ":") : 0;
+
+    if (logs_dir_len > 0) {
+        snprintf(log_path, PATH_MAX, "%.*s/", (int)logs_dir_len, logs_dir);
+    } else if (getenv("XDG_RUNTIME_DIR")) {
         snprintf(log_path, PATH_MAX, "%s/clight/", getenv("XDG_RUNTIME_DIR"));
     } else if (getenv("XDG_DATA_HOME")) {
         snprintf(log_path, PATH_MAX, "%s/clight/", getenv("XDG_DATA_HOME"));
