@@ -29,10 +29,14 @@
 
 /** Generic structs **/
 
+enum curve_model { CURVE_POLYNOMIAL, CURVE_LINEAR };
+
 typedef struct {
     int num_points;
     double points[MAX_SIZE_POINTS];
     double fit_parameters[DEGREE]; // best-fit parameters
+    enum curve_model model;         // CURVE_POLYNOMIAL: points are evenly spaced over [0, 1]; CURVE_LINEAR: piecewise linear through (x_points, points)
+    double x_points[MAX_SIZE_POINTS]; // only used by CURVE_LINEAR; strictly ascending
 } curve_t;
 
 typedef struct {

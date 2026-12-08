@@ -36,6 +36,10 @@ int get_curve(sd_bus *bus, const char *path, const char *interface, const char *
                      sd_bus_message *reply, void *userdata, sd_bus_error *error);
 int set_curve(sd_bus *bus, const char *path, const char *interface, const char *property,
                      sd_bus_message *value, void *userdata, sd_bus_error *error);
+int get_curve_pairs(sd_bus *bus, const char *path, const char *interface, const char *property,
+                     sd_bus_message *reply, void *userdata, sd_bus_error *error);
+int set_curve_pairs(sd_bus *bus, const char *path, const char *interface, const char *property,
+                     sd_bus_message *value, void *userdata, sd_bus_error *error);
 int get_location(sd_bus *bus, const char *path, const char *interface, const char *property,
                         sd_bus_message *reply, void *userdata, sd_bus_error *error);
 int set_location(sd_bus *bus, const char *path, const char *interface, const char *property,

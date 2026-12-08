@@ -66,6 +66,45 @@ static void load_backlight_settings(config_t *cfg, bl_conf_t *bl_conf) {
     }
 }
 
+/*
+ * Load a curve from config. Two formats are supported:
+ * - a flat array of backlight levels: polynomial curve, points evenly spaced over [0, 1] (default)
+ * - a list of [x, y] pairs: piecewise linear curve, x strictly ascending
+ * On malformed input, curve is left untouched and false is returned.
+ */
+static bool load_curve(config_setting_t *points, curve_t *curve, const char *name) {
+    const int len = config_setting_length(points);
+    if (len <= 0 || len > MAX_SIZE_POINTS) {
+        WARN("Wrong number of %s array elements.\n", name);
+        return false;
+    }
+    
+    if (!config_setting_is_aggregate(config_setting_get_elem(points, 0))) {
+        curve->model = CURVE_POLYNOMIAL;
+        curve->num_points = len;
+        for (int i = 0; i < len; i++) {
+            curve->points[i] = config_setting_get_float_elem(points, i);
+        }
+        return true;
+    }
+    
+    for (int i = 0; i < len; i++) {
+        config_setting_t *point = config_setting_get_elem(points, i);
+        if (!config_setting_is_aggregate(point) || config_setting_length(point) != 2) {
+            WARN("Wrong %s point format: expected [x, y].\n", name);
+            return false;
+        }
+    }
+    curve->model = CURVE_LINEAR;
+    curve->num_points = len;
+    for (int i = 0; i < len; i++) {
+        config_setting_t *point = config_setting_get_elem(points, i);
+        curve->x_points[i] = config_setting_get_float_elem(point, 0);
+        curve->points[i] = config_setting_get_float_elem(point, 1);
+    }
+    return true;
+}
+
 static void load_sensor_settings(config_t *cfg, sensor_conf_t *sens_conf) {
     config_setting_t *sens_group = config_lookup(cfg, "sensor");
     if (sens_group) {
@@ -92,30 +131,13 @@ static void load_sensor_settings(config_t *cfg, sensor_conf_t *sens_conf) {
         }
     
         /* Load regression points for ac backlight curve */
-        int len;
         if ((points = config_setting_get_member(sens_group, "ac_regression_points"))) {
-            len = config_setting_length(points);
-            if (len > 0 && len <= MAX_SIZE_POINTS) {
-                sens_conf->default_curve[ON_AC].num_points = len;
-                for (int i = 0; i < len; i++) {
-                   sens_conf->default_curve[ON_AC].points[i] = config_setting_get_float_elem(points, i);
-                }
-            } else {
-                WARN("Wrong number of sensor 'ac_regression_points' array elements.\n");
-            }
+            load_curve(points, &sens_conf->default_curve[ON_AC], "sensor 'ac_regression_points'");
         }
         
         /* Load regression points for batt backlight curve */
         if ((points = config_setting_get_member(sens_group, "batt_regression_points"))) {
-            len = config_setting_length(points);
-            if (len > 0 && len <= MAX_SIZE_POINTS) {
-                sens_conf->default_curve[ON_BATTERY].num_points = len;
-                for (int i = 0; i < len; i++) {
-                    sens_conf->default_curve[ON_BATTERY].points[i] = config_setting_get_float_elem(points, i);
-                }
-            } else {
-                WARN("Wrong number of sensor 'batt_regression_points' array elements.\n");
-            }
+            load_curve(points, &sens_conf->default_curve[ON_BATTERY], "sensor 'batt_regression_points'");
         }
     }
 }
@@ -132,36 +154,17 @@ static void load_override_settings(config_t *cfg, sensor_conf_t *sens_conf) {
             const char *mon_id = NULL;
             if (config_setting_lookup_string(setting, "monitor_id", &mon_id) == CONFIG_TRUE && !is_string_empty(mon_id)) {
                 config_setting_t *points;
-                int len;
                 
                 /* Load regression points for ac backlight curve */
                 if ((points = config_setting_get_member(setting, "ac_regression_points"))) {
-                    len = config_setting_length(points);
-                    if (len > 0 && len <= MAX_SIZE_POINTS) {
-                        curve[ON_AC].num_points = len;
-                        for (int i = 0; i < len; i++) {
-                            curve[ON_AC].points[i] = config_setting_get_float_elem(points, i);
-                        }
-                    } else {
-                        WARN("Wrong number of sensor 'ac_regression_points' array elements.\n");
-                        error = true;
-                    }
+                    error = !load_curve(points, &curve[ON_AC], "monitor 'ac_regression_points'");
                 } else {
                     error = true;
                 }
                 
                 /* Load regression points for batt backlight curve */
                 if (!error && (points = config_setting_get_member(setting, "batt_regression_points"))) {
-                    len = config_setting_length(points);
-                    if (len > 0 && len <= MAX_SIZE_POINTS) {
-                        curve[ON_BATTERY].num_points = len;
-                        for (int i = 0; i < len; i++) {
-                            curve[ON_BATTERY].points[i] = config_setting_get_float_elem(points, i);
-                        }
-                    } else {
-                        WARN("Wrong number of sensor 'batt_regression_points' array elements.\n");
-                        error = true;
-                    }
+                    error = !load_curve(points, &curve[ON_BATTERY], "monitor 'batt_regression_points'");
                 } else {
                     error = true;
                 }
@@ -196,30 +199,13 @@ static void load_kbd_settings(config_t *cfg, kbd_conf_t *kbd_conf) {
         }
         
          /* Load regression points for ac keyboard curve */
-        int len;
         if ((points = config_setting_get_member(kbd, "ac_regression_points"))) {
-            len = config_setting_length(points);
-            if (len > 0 && len <= MAX_SIZE_POINTS) {
-                kbd_conf->curve[ON_AC].num_points = len;
-                for (int i = 0; i < len; i++) {
-                   kbd_conf->curve[ON_AC].points[i] = config_setting_get_float_elem(points, i);
-                }
-            } else {
-                WARN("Wrong number of keyboard 'ac_regression_points' array elements.\n");
-            }
+            load_curve(points, &kbd_conf->curve[ON_AC], "keyboard 'ac_regression_points'");
         }
         
         /* Load regression points for batt keyboard curve */
         if ((points = config_setting_get_member(kbd, "batt_regression_points"))) {
-            len = config_setting_length(points);
-            if (len > 0 && len <= MAX_SIZE_POINTS) {
-                kbd_conf->curve[ON_BATTERY].num_points = len;
-                for (int i = 0; i < len; i++) {
-                    kbd_conf->curve[ON_BATTERY].points[i] = config_setting_get_float_elem(points, i);
-                }
-            } else {
-                WARN("Wrong number of keyboard 'batt_regression_points' array elements.\n");
-            }
+            load_curve(points, &kbd_conf->curve[ON_BATTERY], "keyboard 'batt_regression_points'");
         }
     }
 }
@@ -492,6 +478,25 @@ static void store_backlight_settings(config_t *cfg, bl_conf_t *bl_conf) {
     }
 }
 
+/* Store a curve in the same format it was loaded from (see load_curve()) */
+static void store_curve(config_setting_t *group, const char *name, const curve_t *curve) {
+    /* -1 here below means append to end of array */
+    if (curve->model == CURVE_POLYNOMIAL) {
+        config_setting_t *setting = config_setting_add(group, name, CONFIG_TYPE_ARRAY);
+        for (int i = 0; i < curve->num_points; i++) {
+            config_setting_set_float_elem(setting, -1, curve->points[i]);
+        }
+        return;
+    }
+    
+    config_setting_t *setting = config_setting_add(group, name, CONFIG_TYPE_LIST);
+    for (int i = 0; i < curve->num_points; i++) {
+        config_setting_t *point = config_setting_add(setting, NULL, CONFIG_TYPE_ARRAY);
+        config_setting_set_float_elem(point, -1, curve->x_points[i]);
+        config_setting_set_float_elem(point, -1, curve->points[i]);
+    }
+}
+
 static void store_sensors_settings(config_t *cfg, sensor_conf_t *sens_conf) {
     config_setting_t *sensor = config_setting_add(cfg->root, "sensor", CONFIG_TYPE_GROUP);
     config_setting_t *setting = config_setting_add(sensor, "captures", CONFIG_TYPE_ARRAY);
@@ -509,16 +514,8 @@ static void store_sensors_settings(config_t *cfg, sensor_conf_t *sens_conf) {
         config_setting_set_string(setting, sens_conf->dev_opts);
     }
         
-    /* -1 here below means append to end of array */
-    setting = config_setting_add(sensor, "ac_regression_points", CONFIG_TYPE_ARRAY);
-    for (int i = 0; i < sens_conf->default_curve[ON_AC].num_points; i++) {
-        config_setting_set_float_elem(setting, -1, sens_conf->default_curve[ON_AC].points[i]);
-    }
-            
-    setting = config_setting_add(sensor, "batt_regression_points", CONFIG_TYPE_ARRAY);
-    for (int i = 0; i < sens_conf->default_curve[ON_BATTERY].num_points; i++) {
-        config_setting_set_float_elem(setting, -1, sens_conf->default_curve[ON_BATTERY].points[i]);
-    }
+    store_curve(sensor, "ac_regression_points", &sens_conf->default_curve[ON_AC]);
+    store_curve(sensor, "batt_regression_points", &sens_conf->default_curve[ON_BATTERY]);
 }
 
 static void store_override_settings(config_t *cfg, sensor_conf_t *sens_conf) {
@@ -532,16 +529,8 @@ static void store_override_settings(config_t *cfg, sensor_conf_t *sens_conf) {
         config_setting_t *setting = config_setting_add(monitor, "monitor_id", CONFIG_TYPE_STRING);
         config_setting_set_string(setting, key);
         
-        /* -1 here below means append to end of array */
-        setting = config_setting_add(monitor, "ac_regression_points", CONFIG_TYPE_ARRAY);
-        for (int i = 0; i < c[ON_AC].num_points; i++) {
-            config_setting_set_float_elem(setting, -1, c[ON_AC].points[i]);
-        }
-                
-        setting = config_setting_add(monitor, "batt_regression_points", CONFIG_TYPE_ARRAY);
-        for (int i = 0; i < c[ON_BATTERY].num_points; i++) {
-            config_setting_set_float_elem(setting, -1, c[ON_BATTERY].points[i]);
-        }
+        store_curve(monitor, "ac_regression_points", &c[ON_AC]);
+        store_curve(monitor, "batt_regression_points", &c[ON_BATTERY]);
     }
 }
 
@@ -551,16 +540,8 @@ static void store_kbd_settings(config_t *cfg, kbd_conf_t *kbd_conf) {
     config_setting_t *setting = config_setting_add(kbd, "disabled", CONFIG_TYPE_BOOL);
     config_setting_set_bool(setting, kbd_conf->disabled);
     
-    /* -1 here below means append to end of array */
-    setting = config_setting_add(kbd, "ac_regression_points", CONFIG_TYPE_ARRAY);
-    for (int i = 0; i < kbd_conf->curve[ON_AC].num_points; i++) {
-        config_setting_set_float_elem(setting, -1, kbd_conf->curve[ON_AC].points[i]);
-    }
-                
-    setting = config_setting_add(kbd, "batt_regression_points", CONFIG_TYPE_ARRAY);
-    for (int i = 0; i < kbd_conf->curve[ON_BATTERY].num_points; i++) {
-        config_setting_set_float_elem(setting, -1, kbd_conf->curve[ON_BATTERY].points[i]);
-    }
+    store_curve(kbd, "ac_regression_points", &kbd_conf->curve[ON_AC]);
+    store_curve(kbd, "batt_regression_points", &kbd_conf->curve[ON_BATTERY]);
     
     setting = config_setting_add(kbd, "timeouts", CONFIG_TYPE_ARRAY);
     for (int i = 0; i < SIZE_AC; i++) {

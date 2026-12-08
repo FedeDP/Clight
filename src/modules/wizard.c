@@ -14,6 +14,7 @@ static int parse_bus_reply(sd_bus_message *reply, const char *member, void *user
 static int get_backlight(void);
 static void compute(void);
 static void expand_regr_points(void);
+static void print_linear_points(void);
 
 DECLARE_MSG(capture_req, CAPTURE_REQ);
 
@@ -207,9 +208,13 @@ static void next_step(void) {
         }
     } else {
         INFO("Computing new backlight curve...\n");
-        compute();
-        INFO("Computing new regression points...\n");
-        expand_regr_points();
+        if (conf.sens_conf.default_curve[ON_AC].model == CURVE_LINEAR) {
+            print_linear_points();
+        } else {
+            compute();
+            INFO("Computing new regression points...\n");
+            expand_regr_points();
+        }
         INFO("Don't forget to set these points in clight conf file!\nBye!\n");
         modules_quit(0);
     }
@@ -260,4 +265,31 @@ static void expand_regr_points(void) {
         INFO("%.3lf%s ", new_br_pct, i < WIZ_OUT_POINTS - 1 ? ", " : " ");
     }
     INFO("]\n");
+}
+
+/* Configured sensor curve is piecewise linear: print captured points as [x, y] pairs, sorted by ambient brightness */
+static void print_linear_points(void) {
+    for (int i = 1; i < WIZ_IN_POINTS; i++) {
+        for (int j = i; j > 0 && amb_brs[j] < amb_brs[j - 1]; j--) {
+            const double amb = amb_brs[j], bl = curve.points[j];
+            amb_brs[j] = amb_brs[j - 1];
+            curve.points[j] = curve.points[j - 1];
+            amb_brs[j - 1] = amb;
+            curve.points[j - 1] = bl;
+        }
+    }
+    
+    INFO("ac_regression_points = (");
+    for (int i = 0; i < WIZ_IN_POINTS; i++) {
+        DEBUG("%.3lf -> %.3lf\n", amb_brs[i], curve.points[i]);
+        INFO("%s[%.3lf, %.3lf]", i ? ", " : " ", amb_brs[i], curve.points[i]);
+    }
+    INFO(" );\n");
+    
+    for (int i = 1; i < WIZ_IN_POINTS; i++) {
+        if (amb_brs[i] == amb_brs[i - 1]) {
+            WARN("Two captures have the same ambient brightness: x values must be strictly ascending. Please fix the points.\n");
+            break;
+        }
+    }
 }

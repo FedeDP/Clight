@@ -206,6 +206,7 @@ typedef struct {
     enum ac_states state;       // Mandatory for requests. Special value: -1 -> use current ac state
     int num_points;             // Mandatory for requests
     double *regression_points;  // Mandatory for requests
+    double *x_points;           // Optional for requests. If set, curve is piecewise linear through (x_points, regression_points)
 } curve_upd;
 
 typedef struct {

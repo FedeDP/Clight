@@ -1,6 +1,7 @@
 #include <popt.h>
 #include "opts.h"
 #include "utils.h"
+#include "my_math.h"
 
 static void init_backlight_opts(bl_conf_t *bl_conf);
 static void init_sens_opts(sensor_conf_t *sens_conf);
@@ -15,6 +16,7 @@ static void parse_cmd(int argc, char *const argv[], char *conf_file, size_t size
 static int parse_bus_reply(sd_bus_message *reply, const char *member, void *userdata);
 static void check_clightd_features(void);
 static void check_bl_conf(bl_conf_t *bl_conf);
+static double get_max_ambient_value(void);
 static void check_sens_conf(sensor_conf_t *sens_conf);
 static void check_override_conf(sensor_conf_t *sens_conf);
 static void check_kbd_conf(kbd_conf_t *kbd_conf);
@@ -292,7 +294,7 @@ static void check_bl_conf(bl_conf_t *bl_conf) {
         bl_conf->smooth.trans_timeout = 30;
     }
     
-    if (bl_conf->shutter_threshold < 0 || bl_conf->shutter_threshold >= 1) {
+    if (bl_conf->shutter_threshold < 0 || bl_conf->shutter_threshold >= get_max_ambient_value()) {
         WARN("BL_CONF: wrong 'shutter_threshold' value. Resetting default value.\n");
         bl_conf->shutter_threshold = 0.0;
     }
@@ -303,26 +305,41 @@ static void check_bl_conf(bl_conf_t *bl_conf) {
     }
 }
 
+/*
+ * Ambient brightness is within [0, 1], unless sensor curves are piecewise linear:
+ * then it is in the curve's own unit (eg: raw illuminance from Clightd), up to its last x point.
+ */
+static double get_max_ambient_value(void) {
+    double max = 1.0;
+    for (int st = ON_AC; st < SIZE_AC; st++) {
+        const curve_t *c = &conf.sens_conf.default_curve[st];
+        if (c->model == CURVE_LINEAR && c->x_points[c->num_points - 1] > max) {
+            max = c->x_points[c->num_points - 1];
+        }
+    }
+    return max;
+}
+
+static bool is_valid_curve(const curve_t *c) {
+    for (int i = 0; i < c->num_points; i++) {
+        if (c->points[i] < 0.0 || c->points[i] > 1.0) {
+            return false;
+        }
+    }
+    return c->model != CURVE_LINEAR || is_valid_linear_curve(c->x_points, c->num_points);
+}
+
 static inline void check_curve_points(curve_t *c, const char *prefix, const char *id, double *fallback[SIZE_AC]) {
-    int i, reg_points_ac_needed = 0, reg_points_batt_needed = 0;
     /* Check regression points values */
-    for (i = 0; i < c[ON_AC].num_points && !reg_points_ac_needed; i++) {
-        if (c[ON_AC].points[i] < 0.0 || c[ON_AC].points[i] > 1.0) {
-            reg_points_ac_needed = 1;
-        }
-    }
-    for (i = 0; i < c[ON_BATTERY].num_points && !reg_points_batt_needed; i++) {
-        if (c[ON_BATTERY].points[i] < 0.0 || c[ON_BATTERY].points[i] > 1.0) {
-            reg_points_batt_needed = 1;
-        }
-    }
-    if (reg_points_ac_needed) {
+    if (!is_valid_curve(&c[ON_AC])) {
         WARN("%s: wrong %s 'ac_regression' points. Resetting default values.\n", prefix, id);
+        c[ON_AC].model = CURVE_POLYNOMIAL;
         c[ON_AC].num_points = DEF_SIZE_POINTS;
         memcpy(c[ON_AC].points, fallback[ON_AC], DEF_SIZE_POINTS * sizeof(double));
     }
-    if (reg_points_batt_needed) {
+    if (!is_valid_curve(&c[ON_BATTERY])) {
         WARN("%s: wrong %s 'batt_regression' points. Resetting default values.\n", prefix, id);
+        c[ON_BATTERY].model = CURVE_POLYNOMIAL;
         c[ON_BATTERY].num_points = DEF_SIZE_POINTS;
         memcpy(c[ON_BATTERY].points, fallback[ON_BATTERY], DEF_SIZE_POINTS * sizeof(double));
     }

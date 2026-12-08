@@ -6,6 +6,7 @@
 #define ZENITH -0.83
 
 static void plot_poly_curve(curve_t *curve);
+static double get_value_from_linear_curve(const double x, curve_t *curve);
 static char **init_grid(int num_points);
 static void show_grid(char **grid, int num_points);
 static void free_grid(char **grid, int num_points);
@@ -38,6 +39,11 @@ double compute_average(const double *intensity, int num) {
  * Big thanks to https://rosettacode.org/wiki/Polynomial_regression#C
  */
 void polynomialfit(double *XPoints, curve_t *curve, const char *tag) {
+    if (curve->model == CURVE_LINEAR) {
+        DEBUG("%s curve: piecewise linear through %d points\n", tag, curve->num_points);
+        return;
+    }
+
     double chisq;
     
     gsl_matrix *X = gsl_matrix_alloc(curve->num_points, DEGREE);
@@ -85,6 +91,10 @@ double clamp(double value, double max, double min) {
 }
 
 double get_value_from_curve(const double perc, curve_t *curve) {
+    if (curve->model == CURVE_LINEAR) {
+        return get_value_from_linear_curve(perc, curve);
+    }
+
     // Keyboard backlight curves are upside down
     const double max = curve->points[curve->num_points - 1] > curve->points[0] ? curve->points[curve->num_points - 1] : curve->points[0];
     const double min = curve->points[0] < curve->points[curve->num_points - 1] ? curve->points[0] : curve->points[curve->num_points - 1];
@@ -96,6 +106,44 @@ double get_value_from_curve(const double perc, curve_t *curve) {
                     + curve->fit_parameters[2] * pow(real_perc, 2);
     const double value = clamp(b, max, min);
     return value;
+}
+
+/* A piecewise linear curve needs at least 2 points, with non-negative, strictly ascending x values */
+bool is_valid_linear_curve(const double *x_points, int num_points) {
+    if (num_points < 2) {
+        return false;
+    }
+    for (int i = 0; i < num_points; i++) {
+        if (!(x_points[i] >= 0.0) || (i > 0 && x_points[i] <= x_points[i - 1])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Linear interpolation between the 2 points around x; values outside of the curve are clamped to first/last point */
+static double get_value_from_linear_curve(const double x, curve_t *curve) {
+    const int last = curve->num_points - 1;
+    if (isnan(x) || x <= curve->x_points[0]) {
+        return curve->points[0];
+    }
+    if (x >= curve->x_points[last]) {
+        return curve->points[last];
+    }
+
+    /* Binary search for the first point with x_points[hi] >= x */
+    int lo = 0, hi = last;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (curve->x_points[mid] < x) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    const double x0 = curve->x_points[hi - 1], y0 = curve->points[hi - 1];
+    const double x1 = curve->x_points[hi], y1 = curve->points[hi];
+    return y0 + (x - x0) / (x1 - x0) * (y1 - y0);
 }
 
 static void plot_poly_curve(curve_t *curve) {

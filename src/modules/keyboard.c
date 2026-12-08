@@ -8,7 +8,7 @@ static int init_kbd_backlight(void);
 static void on_screen_bl_update(bl_upd *up);
 static void set_keyboard_level(double level);
 static void set_keyboard_timeout(void);
-static void on_curve_req(double *regr_points, int num_points, enum ac_states s);
+static void on_curve_req(double *regr_points, double *x_points, int num_points, enum ac_states s);
 static void pause_kbd(const bool pause, enum mod_pause reason);
 
 static const sd_bus_vtable conf_kbd_vtable[] = {
@@ -17,6 +17,8 @@ static const sd_bus_vtable conf_kbd_vtable[] = {
     SD_BUS_WRITABLE_PROPERTY("BattTimeout", "i", NULL, set_timeouts, offsetof(kbd_conf_t, timeout[ON_BATTERY]), 0),
     SD_BUS_WRITABLE_PROPERTY("AcPoints", "ad", get_curve, set_curve, offsetof(kbd_conf_t, curve[ON_AC]), 0),
     SD_BUS_WRITABLE_PROPERTY("BattPoints", "ad", get_curve, set_curve, offsetof(kbd_conf_t, curve[ON_BATTERY]), 0),
+    SD_BUS_WRITABLE_PROPERTY("AcCurve", "a(dd)", get_curve_pairs, set_curve_pairs, offsetof(kbd_conf_t, curve[ON_AC]), 0),
+    SD_BUS_WRITABLE_PROPERTY("BattCurve", "a(dd)", get_curve_pairs, set_curve_pairs, offsetof(kbd_conf_t, curve[ON_BATTERY]), 0),
     SD_BUS_VTABLE_END
 };
 
@@ -104,7 +106,7 @@ static void receive(const msg_t *const msg, UNUSED const void* userdata) {
     case KBD_CURVE_REQ: {
         curve_upd *up = (curve_upd *)MSG_DATA();
         if (VALIDATE_REQ(up)) {
-            on_curve_req(up->regression_points, up->num_points, up->state);
+            on_curve_req(up->regression_points, up->x_points, up->num_points, up->state);
         }
         break;
     }
@@ -127,7 +129,7 @@ static void receive_paused(const msg_t *const msg, UNUSED const void* userdata) 
     case KBD_CURVE_REQ: {
         curve_upd *up = (curve_upd *)MSG_DATA();
         if (VALIDATE_REQ(up)) {
-            on_curve_req(up->regression_points, up->num_points, up->state);
+            on_curve_req(up->regression_points, up->x_points, up->num_points, up->state);
         }
         break;
     }
@@ -207,12 +209,16 @@ static void set_keyboard_timeout(void) {
 }
 
 /* Callback on "AcCurvePoints" and "BattCurvePoints" bus exposed writable properties */
-static void on_curve_req(double *regr_points, int num_points, enum ac_states s) {
+static void on_curve_req(double *regr_points, double *x_points, int num_points, enum ac_states s) {
     curve_t *c = &conf.kbd_conf.curve[s];
     if (regr_points) {
         memcpy(c->points, 
                regr_points, num_points * sizeof(double));
         c->num_points = num_points;
+        c->model = x_points ? CURVE_LINEAR : CURVE_POLYNOMIAL;
+        if (x_points) {
+            memcpy(c->x_points, x_points, num_points * sizeof(double));
+        }
     }
     polynomialfit(NULL, c, s == ON_AC ? "AC keyboard backlight" : "BATT keyboard backlight");
 }
